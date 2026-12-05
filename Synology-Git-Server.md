@@ -236,6 +236,34 @@ ssh nas 'tail -20 /volume1/git/gitea/log/gitea.log'
 
 To stop it: `ssh nas 'kill $(ps -ef | grep "[g]itea web" | awk "{print \$2}")'`
 
+### Restart Gitea after a NAS restart
+
+If the NAS restarts (a DSM update, a power cut) and the Boot-up task doesn't bring Gitea back, Gitea stays off. Both of its ports close:
+
+- http://192.168.1.105:3000 doesn't load (port 80 still shows Synology's Web Station page, which is **not** Gitea).
+- `git push gitea main` fails with `ssh: connect to host 192.168.1.105 port 2222: Connection refused`.
+
+DSM's own SSH on port 222 is a separate service and keeps working, so the plain NAS repos are unaffected.
+
+To get it back:
+
+```bash
+ssh nas 'ps -ef | grep "[g]itea web"'          # no output = Gitea isn't running
+ssh nas uptime                                  # shows how long ago the NAS last restarted
+ssh nas /volume1/git/gitea/start.sh             # start it
+ssh nas 'tail -5 /volume1/git/gitea/log/gitea.log'   # look for "Listen: http://0.0.0.0:3000"
+```
+
+Then push anything Gitea missed while it was down, from each project that has a `gitea` remote:
+
+```bash
+git push gitea main
+```
+
+Finally, find out why the Boot-up task didn't start it. In Control Panel → **Task Scheduler**, check the **Gitea** task is enabled, runs as **juren** on **Boot-up**, and select it → **Action → View Result** for its last run. If it ran before the volume was ready, change the command to `sleep 60; /volume1/git/gitea/start.sh`.
+
+This happened on 2026-11-27: the NAS restarted at about 00:12, Gitea stayed down until 2026-12-05, and pushes to `gitea` were refused for that whole time.
+
 ### SSH access to Gitea repositories
 
 Add your public key in Gitea (avatar → **Settings → SSH / GPG Keys**), then add this alias to `~/.ssh/config`. It's already done on the Windows PC.
@@ -307,7 +335,7 @@ A token named `claude-setup` (scopes `write:repository`, `write:user`) was creat
 | `connection is not using a post-quantum key exchange` warning | DSM's SSH server is older. The warning is harmless on the home LAN. |
 | `ssh: connect ... port 22: Connection refused` | Port 22 was used instead of 222. Use the `nas` alias, or `-p 222` / `ssh://juren@192.168.1.105:222/volume1/git/<name>.git`. |
 | Two-factor authentication | It doesn't apply to SSH on Synology. Only DSM web and app logins use it. |
-| Gitea page doesn't load after a NAS reboot | The Boot-up task is missing or disabled. Run `ssh nas /volume1/git/gitea/start.sh` and check Task Scheduler. |
+| Gitea page doesn't load, or port 2222 `Connection refused`, after a NAS reboot | Gitea isn't running; the Boot-up task didn't start it. See [Restart Gitea after a NAS restart](#restart-gitea-after-a-nas-restart). |
 | Gitea slow to respond right after starting | Normal on the DS218's ARM processor; startup takes several seconds. |
 | `Permission denied (publickey)` on port 2222 | The key isn't in Gitea's **SSH / GPG Keys** page. DSM's `authorized_keys` isn't used for port 2222. |
 | A move fails with "being used by another process" on Windows | LibreOffice (or another app) still has the file open, sometimes with no visible window. Quit the app completely. |
@@ -330,4 +358,4 @@ The backup also covers Gitea, because it all lives in `/volume1/git/gitea`: its 
 
 ---
 
-**Last Updated:** 2026-10-29 2113 CDT
+**Last Updated:** 2026-12-05 1148 CST
